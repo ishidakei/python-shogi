@@ -434,6 +434,7 @@ class TCPProtocol:
 
     def parse_game_summary(self, game_summary_block):
         time_lines = None
+        time_summary = None
         position_lines = None
         names = [None, None]
         position = None

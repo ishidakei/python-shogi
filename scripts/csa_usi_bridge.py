@@ -64,12 +64,13 @@ class CSAUSIBrdige:
         my_color = game_summary['my_color']
         time = game_summary['summary']['time']
         if time != None:
-            if time['Total_Time'] != None:
+            if time.get('Total_Time') != None:
                 btime = int(time['Total_Time']) * 1000
                 wtime = btime
-            if time['Byoyomi'] != None:
-                byoyomi = int(time['Byoyomi']) * 1000
-            if time['Increment'] != None:
+            # Without a Byoyomi line the game has no byoyomi, so the default
+            # of 10 seconds would make the engine overspend.
+            byoyomi = int(time.get('Byoyomi', 0)) * 1000
+            if time.get('Increment') != None:
                 time_increment = int(time['Increment']) * 1000
         board = shogi.Board(start_sfen)
         for move in game_summary['summary']['moves']:
