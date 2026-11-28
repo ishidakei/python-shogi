@@ -195,20 +195,18 @@ class Parser:
                 else:
                     raise ValueError('Invalid position line: {0}'.format(line))
             elif line[1] in COLOR_SYMBOLS:
-                index = 2
                 color = COLOR_SYMBOLS.index(line[1])
-                while True:
-                    rank_index = int(line[index:index + 1])
-                    index += 1
-                    file_index = int(line[index:index + 1])
-                    index += 1
-                    piece_type = PIECE_SYMBOLS.index(line[index:index + 2])
-                    if rank_index == 0 and file_index == 0:
+                for index in range(2, len(line) - 3, 4):
+                    # CSA writes the file (suji) before the rank (dan).
+                    file_number = int(line[index])
+                    rank_number = int(line[index + 1])
+                    piece_type = PIECE_SYMBOLS.index(line[index + 2:index + 4])
+                    if file_number == 0 and rank_number == 0:
                         # piece in hand
                         position['pieces_in_hand'][color][piece_type] += 1
                     else:
                         position['pieces'][
-                            (rank_index - 1) * 9 + (file_index - 1)
+                            (rank_number - 1) * 9 + (9 - file_number)
                         ] = (piece_type, color)
             elif line[1] in ['1', '2', '3', '4', '5', '6', '7', '8', '9']:
                 rank_index = int(line[1:2]) - 1
@@ -282,7 +280,7 @@ class Exporter:
             for piece_type in p.keys():
                 if p[piece_type] > 1:
                     sfen.append(str(p[piece_type]))
-                elif p[piece_type] >= 1:
+                if p[piece_type] >= 1:
                     piece = shogi.Piece(piece_type, color)
                     sfen.append(piece.symbol())
         if pih_len == 0:
