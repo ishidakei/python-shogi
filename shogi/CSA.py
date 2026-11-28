@@ -55,7 +55,7 @@ SERVER_MESSAGE_SYMBOLS = [
 ]
 SERVER_MESSAGES = [
     WIN, LOSE, DRAW, SENNICHITE, OUTE_SENNICHITE,
-    ILLEGAL_MOVE, TIME_UP, REGISN, JISHOGI, CHUDAN,
+    ILLEGAL_MOVE, TIME_UP, RESIGN, JISHOGI, CHUDAN,
     MAX_MOVES, CENSORED,
     TORYO, KACHI
 ] = range(0, len(SERVER_MESSAGE_SYMBOLS))
@@ -195,20 +195,18 @@ class Parser:
                 else:
                     raise ValueError('Invalid position line: {0}'.format(line))
             elif line[1] in COLOR_SYMBOLS:
-                index = 2
                 color = COLOR_SYMBOLS.index(line[1])
-                while True:
-                    rank_index = int(line[index:index + 1])
-                    index += 1
-                    file_index = int(line[index:index + 1])
-                    index += 1
-                    piece_type = PIECE_SYMBOLS.index(line[index:index + 2])
-                    if rank_index == 0 and file_index == 0:
+                for index in range(2, len(line) - 3, 4):
+                    # CSA writes the file (suji) before the rank (dan).
+                    file_number = int(line[index])
+                    rank_number = int(line[index + 1])
+                    piece_type = PIECE_SYMBOLS.index(line[index + 2:index + 4])
+                    if file_number == 0 and rank_number == 0:
                         # piece in hand
                         position['pieces_in_hand'][color][piece_type] += 1
                     else:
                         position['pieces'][
-                            (rank_index - 1) * 9 + (file_index - 1)
+                            (rank_number - 1) * 9 + (9 - file_number)
                         ] = (piece_type, color)
             elif line[1] in ['1', '2', '3', '4', '5', '6', '7', '8', '9']:
                 rank_index = int(line[1:2]) - 1
@@ -282,7 +280,7 @@ class Exporter:
             for piece_type in p.keys():
                 if p[piece_type] > 1:
                     sfen.append(str(p[piece_type]))
-                elif p[piece_type] >= 1:
+                if p[piece_type] >= 1:
                     piece = shogi.Piece(piece_type, color)
                     sfen.append(piece.symbol())
         if pih_len == 0:
@@ -309,6 +307,8 @@ class TCPProtocol:
         self.port = port
 
         self.recv_buf = ''
+        self.write_lock = threading.Lock()
+        self.last_write_time = time.time()
 
         self.connect(host, port)
 
@@ -337,7 +337,9 @@ class TCPProtocol:
         return line
 
     def write(self, buf):
-        self.socket.sendall(buf.encode('utf-8'))
+        with self.write_lock:
+            self.socket.sendall(buf.encode('utf-8'))
+            self.last_write_time = time.time()
 
     def read(self):
         buf = self.socket.recv(SOCKET_RECV_SIZE).decode('utf-8')
@@ -345,8 +347,12 @@ class TCPProtocol:
         return len(buf)
 
     def read_line(self, block=True):
-        line = self.read_until('\n', block)
-        return line
+        # The server may answer a keep-alive with an empty line, and the
+        # heartbeat thread must not consume it, so it is skipped here.
+        while True:
+            line = self.read_until('\n', block)
+            if line != '':
+                return line
 
     def read_until(self, target, block=True):
         while 1:
@@ -361,9 +367,8 @@ class TCPProtocol:
                         return None
 
     def ping(self):
-        line = self.command('')
-        if line != '':
-            raise ValueError('Ping return must be empty')
+        # Reading the reply here would race with the main thread's reads.
+        self.write('\n')
 
     login_username_re = re.compile(r'\A[-_0-9A-Za-z]+\Z')
     login_response_re = re.compile(r'\ALOGIN:([-_0-9A-Za-z]+)( OK)?\Z')
@@ -410,7 +415,8 @@ class TCPProtocol:
             (color, usi) = Parser.parse_move_str(move_str, board)
             return (color, usi, self.parse_consumed_time_str(time_str), None)
         elif line[0] in ['#', '%']:
-            message = SERVER_MESSAGE_SYMBOLS.index(line[1:])
+            # Special moves such as %TORYO are echoed with the consumed time.
+            message = SERVER_MESSAGE_SYMBOLS.index(line[1:].split(',')[0])
             return (None, None, None, message)
         else:
             raise ValueError('Invalid lines')
@@ -427,6 +433,7 @@ class TCPProtocol:
 
     def parse_game_summary(self, game_summary_block):
         time_lines = None
+        time_summary = None
         position_lines = None
         names = [None, None]
         position = None
@@ -526,21 +533,24 @@ class TCPProtocol:
         return self.command(command)
 
     def resign(self):
-        # TODO: check RESIGN
-        self.command('%TORYO')
-        match_result = self.read_line()
+        self.write('%TORYO\n')
+
+    def declare_win(self):
+        self.write('%KACHI\n')
 
 class CSAHeartbeat(threading.Thread):
     def __init__(self, ping_target, sleep_duration, ping_duration):
         super(CSAHeartbeat, self).__init__()
-        self.ping_timer = 0
+        self.daemon = True
         self.ping_target = ping_target
         self.sleep_duration = sleep_duration
         self.ping_duration = ping_duration
 
     def run(self):
-        if self.ping_timer >= self.ping_duration:
-            ping_target.ping()
-
-        self.ping_timer += self.sleep_duration;
-        time.sleep(self.sleep_duration)
+        while True:
+            time.sleep(self.sleep_duration)
+            if time.time() - self.ping_target.last_write_time >= self.ping_duration:
+                try:
+                    self.ping_target.ping()
+                except socket.error:
+                    return
