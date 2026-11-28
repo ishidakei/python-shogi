@@ -103,9 +103,9 @@ class CSAUSIBrdige:
                 bestmove = None
                 if ponder_hit == None:
                     if len(moves) == 0:
-                        self.write_usi("position {0}\n".format(start_sfen))
+                        self.write_usi("position sfen {0}\n".format(start_sfen))
                     else:
-                        self.write_usi("position {0} moves {1}\n".format(start_sfen, " ".join(moves)))
+                        self.write_usi("position sfen {0} moves {1}\n".format(start_sfen, " ".join(moves)))
                     self.write_usi("go {0}\n".format(
                         self.time_args(btime, wtime, byoyomi, time_increment)))
                 while True:
@@ -138,7 +138,7 @@ class CSAUSIBrdige:
                     board.push(next_move)
                     moves.append(bestmove)
                     if ponder != None:
-                        self.write_usi("position {0} moves {1} {2}\n".format(
+                        self.write_usi("position sfen {0} moves {1} {2}\n".format(
                             start_sfen,
                             ' '.join(moves),
                             ponder
