@@ -48,10 +48,10 @@ class CSAUSIBrdige:
         self.csa.login(user_name, password)
         print("CONNECTED")
 
-    node_re = re.compile("nodes +([0-9]+)")
-    cp_re = re.compile("cp +(\-?[0-9]+)")
-    ponder_re = re.compile("ponder +([0-9a-zA-Z\*\+]+)")
-    bestmove_re = re.compile("bestmove +([0-9a-zA-Z\*\+]+)")
+    node_re = re.compile(r"nodes +([0-9]+)")
+    cp_re = re.compile(r"cp +(\-?[0-9]+)")
+    ponder_re = re.compile(r"ponder +([0-9a-zA-Z\*\+]+)")
+    bestmove_re = re.compile(r"bestmove +([0-9a-zA-Z\*\+]+)")
 
     def game(self, log = None):
         moves = []
