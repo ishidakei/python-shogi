@@ -309,6 +309,8 @@ class TCPProtocol:
         self.port = port
 
         self.recv_buf = ''
+        self.write_lock = threading.Lock()
+        self.last_write_time = time.time()
 
         self.connect(host, port)
 
@@ -337,7 +339,9 @@ class TCPProtocol:
         return line
 
     def write(self, buf):
-        self.socket.sendall(buf.encode('utf-8'))
+        with self.write_lock:
+            self.socket.sendall(buf.encode('utf-8'))
+            self.last_write_time = time.time()
 
     def read(self):
         buf = self.socket.recv(SOCKET_RECV_SIZE).decode('utf-8')
@@ -345,8 +349,12 @@ class TCPProtocol:
         return len(buf)
 
     def read_line(self, block=True):
-        line = self.read_until('\n', block)
-        return line
+        # The server may answer a keep-alive with an empty line, and the
+        # heartbeat thread must not consume it, so it is skipped here.
+        while True:
+            line = self.read_until('\n', block)
+            if line != '':
+                return line
 
     def read_until(self, target, block=True):
         while 1:
@@ -361,9 +369,8 @@ class TCPProtocol:
                         return None
 
     def ping(self):
-        line = self.command('')
-        if line != '':
-            raise ValueError('Ping return must be empty')
+        # Reading the reply here would race with the main thread's reads.
+        self.write('\n')
 
     login_username_re = re.compile(r'\A[-_0-9A-Za-z]+\Z')
     login_response_re = re.compile(r'\ALOGIN:([-_0-9A-Za-z]+)( OK)?\Z')
@@ -533,14 +540,16 @@ class TCPProtocol:
 class CSAHeartbeat(threading.Thread):
     def __init__(self, ping_target, sleep_duration, ping_duration):
         super(CSAHeartbeat, self).__init__()
-        self.ping_timer = 0
+        self.daemon = True
         self.ping_target = ping_target
         self.sleep_duration = sleep_duration
         self.ping_duration = ping_duration
 
     def run(self):
-        if self.ping_timer >= self.ping_duration:
-            ping_target.ping()
-
-        self.ping_timer += self.sleep_duration;
-        time.sleep(self.sleep_duration)
+        while True:
+            time.sleep(self.sleep_duration)
+            if time.time() - self.ping_target.last_write_time >= self.ping_duration:
+                try:
+                    self.ping_target.ping()
+                except socket.error:
+                    return
