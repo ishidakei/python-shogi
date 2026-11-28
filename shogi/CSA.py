@@ -535,9 +535,10 @@ class TCPProtocol:
         return self.command(command)
 
     def resign(self):
-        # TODO: check RESIGN
-        self.command('%TORYO')
-        match_result = self.read_line()
+        self.write('%TORYO\n')
+
+    def declare_win(self):
+        self.write('%KACHI\n')
 
 class CSAHeartbeat(threading.Thread):
     def __init__(self, ping_target, sleep_duration, ping_duration):

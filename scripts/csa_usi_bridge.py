@@ -10,6 +10,8 @@ import shogi
 from shogi import CSA
 from shogi import Move
 
+GAME_RESULTS = (CSA.WIN, CSA.LOSE, CSA.DRAW, CSA.CENSORED, CSA.CHUDAN)
+
 class CSAUSIBrdige:
     if not hasattr(sys.stdout, 'buffer'):
         import locale
@@ -83,6 +85,7 @@ class CSAUSIBrdige:
         self.write_usi("usinewgame\n")
         ponder = None
         ponder_hit = None
+        self.pondering = False
         while True:
             print(board)
             if my_color == 0:
@@ -123,11 +126,13 @@ class CSAUSIBrdige:
                         if match != None:
                             ponder = match.group(1)
                         if output[0:12] == "bestmove win":
-                            self.csa.command('%KACHI')
-                            break
+                            self.csa.declare_win()
+                            self.wait_game_result(board, log)
+                            return
                         if output[0:15] == "bestmove resign":
                             self.csa.resign()
-                            break
+                            self.wait_game_result(board, log)
+                            return
                         match = self.bestmove_re.search(output)
                         if match != None:
                             bestmove = match.group(1)
@@ -143,6 +148,7 @@ class CSAUSIBrdige:
                             ponder
                         ))
                         self.write_usi("go ponder\n")
+                        self.pondering = True
                     if my_color != 0:
                         cp = -cp
                     comment = "\'* {0}".format(cp)
@@ -166,6 +172,11 @@ class CSAUSIBrdige:
                             break
                         self.show_and_log("MESSAGE: {0}".format(line),
                                           log)
+                        if line[0] in ['#', '%']:
+                            message = self.csa.parse_server_message(line, board)[3]
+                            if message in GAME_RESULTS:
+                                self.end_engine_game(message)
+                                return
                         line = self.csa.read_line()
             else:
                 if my_color == 1:
@@ -177,14 +188,9 @@ class CSAUSIBrdige:
                 if message is not None:
                     self.show_and_log("MESSAGE: {0}".format(CSA.SERVER_MESSAGE_SYMBOLS[message]),
                                       log)
-                    if message == CSA.WIN:
-                        break
-                    elif message == CSA.LOSE:
-                        break
-                    elif message == CSA.CENSORED:
-                        break
-                    elif message == CSA.CHUDAN:
-                        break
+                    if message in GAME_RESULTS:
+                        self.end_engine_game(message)
+                        return
                 else:
                     if turn != board.turn:
                         raise ValueError("Invalid turn")
@@ -200,16 +206,42 @@ class CSAUSIBrdige:
                                       log)
                     if ponder != None:
                         if ponder != usi:
-                            self.write_usi("stop\n")
-                            while True:
-                                output = self.read_usi_line()
-                                if output[0:9] == "bestmove ":
-                                    break
+                            self.stop_pondering()
                         else:
                             self.write_usi("ponderhit\n")
+                            self.pondering = False
                             ponder_hit = True
                     board.push(move)
                     moves.append(usi)
+
+    def stop_pondering(self):
+        self.write_usi("stop\n")
+        while True:
+            output = self.read_usi_line()
+            if output[0:9] == "bestmove ":
+                break
+        self.pondering = False
+
+    def end_engine_game(self, message):
+        if self.pondering:
+            self.stop_pondering()
+        if message == CSA.WIN:
+            result = "win"
+        elif message == CSA.LOSE:
+            result = "lose"
+        else:
+            result = "draw"
+        self.write_usi("gameover {0}\n".format(result))
+
+    def wait_game_result(self, board, log):
+        while True:
+            line = self.csa.read_line()
+            self.show_and_log("MESSAGE: {0}".format(line), log)
+            if line[0] in ['#', '%']:
+                message = self.csa.parse_server_message(line, board)[3]
+                if message in GAME_RESULTS:
+                    self.end_engine_game(message)
+                    return
 
     def write_usi(self, str):
         self.proc.stdin.write(str.encode("utf-8"))
@@ -234,3 +266,4 @@ if __name__ == '__main__':
     bridge.connect(sys.argv[2], sys.argv[3], sys.argv[4])
     with open("log.txt", "w") as log:
         bridge.game(log)
+    bridge.write_usi("quit\n")
