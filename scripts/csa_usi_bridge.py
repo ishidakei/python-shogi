@@ -2,8 +2,10 @@
 
 from __future__ import print_function, unicode_literals
 
+import math
 import re
 import subprocess
+import time
 import os
 import sys
 import shogi
@@ -64,16 +66,16 @@ class CSAUSIBrdige:
         print("MATCHED")
         start_sfen = game_summary['summary']['sfen']
         my_color = game_summary['my_color']
-        time = game_summary['summary']['time']
-        if time != None:
-            if time.get('Total_Time') != None:
-                btime = int(time['Total_Time']) * 1000
+        time_summary = game_summary['summary']['time']
+        if time_summary != None:
+            if time_summary.get('Total_Time') != None:
+                btime = int(time_summary['Total_Time']) * 1000
                 wtime = btime
             # Without a Byoyomi line the game has no byoyomi, so the default
             # of 10 seconds would make the engine overspend.
-            byoyomi = int(time.get('Byoyomi', 0)) * 1000
-            if time.get('Increment') != None:
-                time_increment = int(time['Increment']) * 1000
+            byoyomi = int(time_summary.get('Byoyomi', 0)) * 1000
+            if time_summary.get('Increment') != None:
+                time_increment = int(time_summary['Increment']) * 1000
         board = shogi.Board(start_sfen)
         for move in game_summary['summary']['moves']:
             if move['color'] == 0:
@@ -94,10 +96,7 @@ class CSAUSIBrdige:
                 print('B:', btime / 1000, 'W(self):', wtime / 1000)
 
             if board.turn == my_color:
-                if my_color == 0:
-                    btime += time_increment
-                else:
-                    wtime += time_increment
+                turn_start = time.time()
                 nodes = 0
                 cp = 0
                 ponder = None
@@ -107,11 +106,8 @@ class CSAUSIBrdige:
                         self.write_usi("position {0}\n".format(start_sfen))
                     else:
                         self.write_usi("position {0} moves {1}\n".format(start_sfen, " ".join(moves)))
-                    self.write_usi("go btime {0} wtime {1} byoyomi {2}\n".format(
-                        btime,
-                        wtime,
-                        byoyomi
-                    ))
+                    self.write_usi("go {0}\n".format(
+                        self.time_args(btime, wtime, byoyomi, time_increment)))
                 while True:
                     output = self.read_usi_line()
                     if output[0:5] == "info ":
@@ -147,7 +143,17 @@ class CSAUSIBrdige:
                             ' '.join(moves),
                             ponder
                         ))
-                        self.write_usi("go ponder\n")
+                        # The server has not yet reported the time spent on
+                        # this move, so it is estimated, rounded up as margin.
+                        estimated_spend = int(math.ceil(time.time() - turn_start)) * 1000
+                        ponder_btime = btime
+                        ponder_wtime = wtime
+                        if my_color == 0:
+                            ponder_btime = max(0, btime + time_increment - estimated_spend)
+                        else:
+                            ponder_wtime = max(0, wtime + time_increment - estimated_spend)
+                        self.write_usi("go ponder {0}\n".format(
+                            self.time_args(ponder_btime, ponder_wtime, byoyomi, time_increment)))
                         self.pondering = True
                     if my_color != 0:
                         cp = -cp
@@ -160,9 +166,9 @@ class CSAUSIBrdige:
                         if line[0] == '+' or line[0] == '-':
                             (turn, usi, spend_time, message) = self.csa.parse_server_message(line, board)
                             if my_color == 0:
-                                btime = max(0, btime - int(spend_time * 1000))
+                                btime = max(0, btime + time_increment - int(spend_time * 1000))
                             else:
-                                wtime = max(0, wtime - int(spend_time * 1000))
+                                wtime = max(0, wtime + time_increment - int(spend_time * 1000))
                             self.show_and_log("SELF MOVE: {0}{1},T{2},{3}".format("+" if turn == 0 else "-",
                                                                                   next_move,
                                                                                   spend_time,
@@ -179,10 +185,6 @@ class CSAUSIBrdige:
                                 return
                         line = self.csa.read_line()
             else:
-                if my_color == 1:
-                    btime += time_increment
-                else:
-                    wtime += time_increment
                 ponder_hit = None
                 (turn, usi, spend_time, message) = self.csa.wait_server_message(board)
                 if message is not None:
@@ -195,9 +197,9 @@ class CSAUSIBrdige:
                     if turn != board.turn:
                         raise ValueError("Invalid turn")
                     if my_color == 1:
-                        btime = max(0, btime - int(spend_time * 1000))
+                        btime = max(0, btime + time_increment - int(spend_time * 1000))
                     else:
-                        wtime = max(0, wtime - int(spend_time * 1000))
+                        wtime = max(0, wtime + time_increment - int(spend_time * 1000))
                     move = shogi.Move.from_usi(usi)
                     self.show_and_log("OPPONENT MOVE: {0}{1},T{2}".format("+" if turn == 0 else "-",
                                                                           move,
@@ -213,6 +215,11 @@ class CSAUSIBrdige:
                             ponder_hit = True
                     board.push(move)
                     moves.append(usi)
+
+    def time_args(self, btime, wtime, byoyomi, increment):
+        if increment > 0:
+            return "btime {0} wtime {1} binc {2} winc {2}".format(btime, wtime, increment)
+        return "btime {0} wtime {1} byoyomi {2}".format(btime, wtime, byoyomi)
 
     def stop_pondering(self):
         self.write_usi("stop\n")
