@@ -55,7 +55,7 @@ SERVER_MESSAGE_SYMBOLS = [
 ]
 SERVER_MESSAGES = [
     WIN, LOSE, DRAW, SENNICHITE, OUTE_SENNICHITE,
-    ILLEGAL_MOVE, TIME_UP, REGISN, JISHOGI, CHUDAN,
+    ILLEGAL_MOVE, TIME_UP, RESIGN, JISHOGI, CHUDAN,
     MAX_MOVES, CENSORED,
     TORYO, KACHI
 ] = range(0, len(SERVER_MESSAGE_SYMBOLS))
@@ -417,7 +417,8 @@ class TCPProtocol:
             (color, usi) = Parser.parse_move_str(move_str, board)
             return (color, usi, self.parse_consumed_time_str(time_str), None)
         elif line[0] in ['#', '%']:
-            message = SERVER_MESSAGE_SYMBOLS.index(line[1:])
+            # Special moves such as %TORYO are echoed with the consumed time.
+            message = SERVER_MESSAGE_SYMBOLS.index(line[1:].split(',')[0])
             return (None, None, None, message)
         else:
             raise ValueError('Invalid lines')
