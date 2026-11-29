@@ -30,6 +30,7 @@ PING_SLEEP_DURATION = 1
 PING_DURATION = 60
 SOCKET_RECV_SIZE = 4096
 BLOCK_RECV_SLEEP_DURATION = 0.1
+DEAD_CONNECTION_TIMEOUT = 30
 
 COLOR_SYMBOLS = ['+', '-']
 PIECE_SYMBOLS = ['* ', 'FU', 'KY', 'KE', 'GI', 'KI', 'KA', 'HI', 'OU',
@@ -324,6 +325,7 @@ class TCPProtocol:
                 # Each command is one short line, and Nagle's algorithm with
                 # delayed ACKs can hold it back by tens of milliseconds.
                 self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self.enable_dead_connection_detection()
                 self.socket.connect(sa)
             except socket.error as msg:
                 if self.socket:
@@ -333,6 +335,23 @@ class TCPProtocol:
             break
         if not self.socket:
             raise socket.error(msg)
+
+    def enable_dead_connection_detection(self):
+        # recv() waits without a limit, so a connection that silently stops
+        # carrying data would leave the client waiting forever. These make
+        # the socket fail instead; the heartbeat guarantees there is unacked
+        # data to time out on. The TCP_* options are not available on every
+        # platform.
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        if hasattr(socket, 'TCP_KEEPIDLE'):
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, DEAD_CONNECTION_TIMEOUT)
+        if hasattr(socket, 'TCP_KEEPINTVL'):
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+        if hasattr(socket, 'TCP_KEEPCNT'):
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+        if hasattr(socket, 'TCP_USER_TIMEOUT'):
+            self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT,
+                                   DEAD_CONNECTION_TIMEOUT * 1000)
 
     def command(self, command):
         self.write(command + '\n')
@@ -345,7 +364,10 @@ class TCPProtocol:
             self.last_write_time = time.time()
 
     def read(self):
-        buf = self.socket.recv(SOCKET_RECV_SIZE).decode('utf-8')
+        data = self.socket.recv(SOCKET_RECV_SIZE)
+        if not data:
+            raise socket.error('the CSA server closed the connection')
+        buf = data.decode('utf-8')
         self.recv_buf += buf
         return len(buf)
 

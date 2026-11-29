@@ -267,6 +267,15 @@ class CSAUSIBrdige:
         print("USI< ", line.rstrip())
         return line
 
+    def close_engine(self):
+        # Runs on errors too, so that an engine holding gigabytes of hash does
+        # not outlive the bridge and block the next start.
+        try:
+            self.write_usi("quit\n")
+            self.proc.wait(timeout=10)
+        except Exception:
+            self.proc.kill()
+
     def show_and_log(self, str, log):
         print(str)
         if log is not None:
@@ -278,7 +287,9 @@ if __name__ == '__main__':
         print('Usage: {0} usi_engine host_name user_name password'.format(sys.argv[0]))
         sys.exit(1)
     bridge = CSAUSIBrdige(sys.argv[1])
-    bridge.connect(sys.argv[2], sys.argv[3], sys.argv[4])
-    with open("log.txt", "w") as log:
-        bridge.game(log)
-    bridge.write_usi("quit\n")
+    try:
+        bridge.connect(sys.argv[2], sys.argv[3], sys.argv[4])
+        with open("log.txt", "w") as log:
+            bridge.game(log)
+    finally:
+        bridge.close_engine()
