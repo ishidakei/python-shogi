@@ -77,7 +77,9 @@ class CSAUSIBrdige:
             if time_summary.get('Increment') != None:
                 time_increment = int(time_summary['Increment']) * 1000
         board = shogi.Board(start_sfen)
+        used = [0.0, 0.0]
         for move in game_summary['summary']['moves']:
+            used[move['color']] += float(move['spend_time'])
             if move['color'] == 0:
                 btime += time_increment - float(move['spend_time']) * 1000
             else:
@@ -91,9 +93,11 @@ class CSAUSIBrdige:
         while True:
             print(board)
             if my_color == 0:
-                print('B(self):', btime / 1000, 'W:', wtime / 1000)
+                print('B(self):', btime / 1000, 'W:', wtime / 1000,
+                      'Used B(self):', used[0], 'W:', used[1])
             else:
-                print('B:', btime / 1000, 'W(self):', wtime / 1000)
+                print('B:', btime / 1000, 'W(self):', wtime / 1000,
+                      'Used B:', used[0], 'W(self):', used[1])
 
             if board.turn == my_color:
                 turn_start = time.time()
@@ -165,15 +169,17 @@ class CSAUSIBrdige:
                     while True:
                         if line[0] == '+' or line[0] == '-':
                             (turn, usi, spend_time, message) = self.csa.parse_server_message(line, board)
+                            used[my_color] += spend_time
                             if my_color == 0:
                                 btime = max(0, btime + time_increment - int(spend_time * 1000))
                             else:
                                 wtime = max(0, wtime + time_increment - int(spend_time * 1000))
-                            self.show_and_log("SELF MOVE: {0}{1},T{2},{3}".format("+" if turn == 0 else "-",
-                                                                                  next_move,
-                                                                                  spend_time,
-                                                                                  comment,
-                                                                                  ),
+                            self.show_and_log("SELF MOVE: {0}{1},T{2},{3},USED{4}".format("+" if turn == 0 else "-",
+                                                                                          next_move,
+                                                                                          spend_time,
+                                                                                          comment,
+                                                                                          used[my_color],
+                                                                                          ),
                                               log)
                             break
                         self.show_and_log("MESSAGE: {0}".format(line),
@@ -196,14 +202,16 @@ class CSAUSIBrdige:
                 else:
                     if turn != board.turn:
                         raise ValueError("Invalid turn")
+                    used[turn] += spend_time
                     if my_color == 1:
                         btime = max(0, btime + time_increment - int(spend_time * 1000))
                     else:
                         wtime = max(0, wtime + time_increment - int(spend_time * 1000))
                     move = shogi.Move.from_usi(usi)
-                    self.show_and_log("OPPONENT MOVE: {0}{1},T{2}".format("+" if turn == 0 else "-",
-                                                                          move,
-                                                                          spend_time,
+                    self.show_and_log("OPPONENT MOVE: {0}{1},T{2},USED{3}".format("+" if turn == 0 else "-",
+                                                                                  move,
+                                                                                  spend_time,
+                                                                                  used[turn],
                                                                           ),
                                       log)
                     if ponder != None:
