@@ -321,6 +321,9 @@ class TCPProtocol:
             af, socktype, proto, canonname, sa = res
             try:
                 self.socket = socket.socket(af, socktype, proto)
+                # Each command is one short line, and Nagle's algorithm with
+                # delayed ACKs can hold it back by tens of milliseconds.
+                self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 self.socket.connect(sa)
             except socket.error as msg:
                 if self.socket:
