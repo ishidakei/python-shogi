@@ -30,6 +30,7 @@ PING_SLEEP_DURATION = 1
 PING_DURATION = 60
 SOCKET_RECV_SIZE = 4096
 BLOCK_RECV_SLEEP_DURATION = 0.1
+RECV_TIMEOUT = PING_DURATION + 30
 
 COLOR_SYMBOLS = ['+', '-']
 PIECE_SYMBOLS = ['* ', 'FU', 'KY', 'KE', 'GI', 'KI', 'KA', 'HI', 'OU',
@@ -324,6 +325,12 @@ class TCPProtocol:
                 # Each command is one short line, and Nagle's algorithm with
                 # delayed ACKs can hold it back by tens of milliseconds.
                 self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                # The heartbeat sends an empty line after PING_DURATION
+                # seconds without writes, and shogi-server answers it with an
+                # empty line, so a healthy connection never stays silent this
+                # long. Without a limit, a connection that stops carrying data
+                # would leave the client waiting forever.
+                self.socket.settimeout(RECV_TIMEOUT)
                 self.socket.connect(sa)
             except socket.error as msg:
                 if self.socket:
@@ -345,7 +352,10 @@ class TCPProtocol:
             self.last_write_time = time.time()
 
     def read(self):
-        buf = self.socket.recv(SOCKET_RECV_SIZE).decode('utf-8')
+        data = self.socket.recv(SOCKET_RECV_SIZE)
+        if not data:
+            raise socket.error('the CSA server closed the connection')
+        buf = data.decode('utf-8')
         self.recv_buf += buf
         return len(buf)
 
